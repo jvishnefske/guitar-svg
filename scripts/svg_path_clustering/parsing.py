@@ -16,6 +16,19 @@ from .types import Point, PathSegment, VisualAttrs
 SVG_NS = "http://www.w3.org/2000/svg"
 
 
+# One SVG path-data number (SVG 1.1 "number" production). Matching the
+# grammar exactly means every match is a valid float() literal, and adjacent
+# numbers that share no separator split the way renderers split them:
+# "1.2.3" -> 1.2, .3 and "5-3" -> 5, -3. A lone "." or "-" is not a number.
+_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_COMMAND_RE = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
+# rgb(x%, y%, z%) with each channel an SVG number (no sign).
+_RGB_PERCENT_RE = re.compile(
+    r"rgb\(((?:[0-9]+\.?[0-9]*|\.[0-9]+))%,\s*((?:[0-9]+\.?[0-9]*|\.[0-9]+))%,"
+    r"\s*((?:[0-9]+\.?[0-9]*|\.[0-9]+))%\)"
+)
+
+
 def parse_path_d(d: str) -> list[Tuple[str, list[float]]]:
     """
     Parse SVG path d attribute into commands.
@@ -26,22 +39,19 @@ def parse_path_d(d: str) -> list[Tuple[str, list[float]]]:
     Returns:
         List of (command, [args]) tuples where command is a single
         character (M, L, C, etc.) and args is a list of float parameters.
+        Text between commands that is not a number is ignored, so this
+        never raises on malformed input. Out-of-range numbers become
+        +/-inf, as float() makes them.
     """
-    commands = []
-    pattern = r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)"
+    return [
+        (match.group(1), [float(x) for x in _NUMBER_RE.findall(match.group(2))])
+        for match in _COMMAND_RE.finditer(d)
+    ]
 
-    for match in re.finditer(pattern, d):
-        cmd = match.group(1)
-        args_str = match.group(2).strip()
 
-        if args_str:
-            args = [float(x) for x in re.findall(r"-?[0-9.]+(?:[eE][+-]?[0-9]+)?", args_str)]
-        else:
-            args = []
-
-        commands.append((cmd, args))
-
-    return commands
+def _percent_to_byte(value: str) -> int:
+    """Map a percentage string to 0-255, clamping values above 100%."""
+    return int(min(float(value), 100.0) * 255 / 100)
 
 
 def rgb_percent_to_hex(rgb_str: str) -> str:
@@ -53,15 +63,13 @@ def rgb_percent_to_hex(rgb_str: str) -> str:
 
     Returns:
         Hex color string like '#RRGGBB', or original string if not matched.
+        Channels above 100% are clamped, so the result is always 6 digits.
     """
-    match = re.match(r"rgb\(([0-9.]+)%,\s*([0-9.]+)%,\s*([0-9.]+)%\)", rgb_str)
+    match = _RGB_PERCENT_RE.match(rgb_str)
     if not match:
         return rgb_str
 
-    r = int(float(match.group(1)) * 255 / 100)
-    g = int(float(match.group(2)) * 255 / 100)
-    b = int(float(match.group(3)) * 255 / 100)
-
+    r, g, b = (_percent_to_byte(match.group(i)) for i in (1, 2, 3))
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
