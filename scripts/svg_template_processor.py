@@ -8,12 +8,13 @@ Usage:
     python svg_template_processor.py <input.svg> <output_prefix>
 """
 
-import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from svg_path_clustering.parsing import is_path_closed, parse_path_d
 
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -67,54 +68,6 @@ class PathInfo:
     stroke_color: str
     bounding_box: Optional[BoundingBox]
     is_closed: bool
-
-
-def rgb_percent_to_hex(rgb_str: str) -> str:
-    """
-    Convert rgb(x%, y%, z%) format to hex color.
-
-    Args:
-        rgb_str: Color in format 'rgb(x%, y%, z%)'
-
-    Returns:
-        Hex color string like '#RRGGBB'
-    """
-    match = re.match(r"rgb\(([0-9.]+)%,\s*([0-9.]+)%,\s*([0-9.]+)%\)", rgb_str)
-    if not match:
-        return rgb_str
-
-    r = int(float(match.group(1)) * 255 / 100)
-    g = int(float(match.group(2)) * 255 / 100)
-    b = int(float(match.group(3)) * 255 / 100)
-
-    return f"#{r:02X}{g:02X}{b:02X}"
-
-
-def parse_path_d(d: str) -> list[tuple[str, list[float]]]:
-    """
-    Parse SVG path d attribute into commands.
-
-    Args:
-        d: The d attribute string from an SVG path
-
-    Returns:
-        List of (command, [args]) tuples
-    """
-    commands = []
-    pattern = r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)"
-
-    for match in re.finditer(pattern, d):
-        cmd = match.group(1)
-        args_str = match.group(2).strip()
-
-        if args_str:
-            args = [float(x) for x in re.findall(r"-?[0-9.]+", args_str)]
-        else:
-            args = []
-
-        commands.append((cmd, args))
-
-    return commands
 
 
 def compute_bounding_box(d: str) -> Optional[BoundingBox]:
@@ -195,12 +148,6 @@ def compute_bounding_box(d: str) -> Optional[BoundingBox]:
     )
 
 
-def is_path_closed(d: str) -> bool:
-    """Check if a path ends with Z/z (close path command)."""
-    d_stripped = d.strip()
-    return d_stripped.endswith("Z") or d_stripped.endswith("z")
-
-
 def extract_paths(svg_root: ET.Element) -> list[PathInfo]:
     """
     Extract all path elements from SVG.
@@ -266,6 +213,10 @@ def classify_path_by_position(
         'control_cavity', 'spring_cavity', 'screw_hole', 'reference'
     """
     if path.bounding_box is None:
+        return "reference"
+    # Everything below is relative to the body's extent; a degenerate body
+    # (a point, a straight line, or an area that underflows to 0) has none.
+    if not (body_bbox.width > 0 and body_bbox.height > 0 and body_bbox.area > 0):
         return "reference"
 
     bbox = path.bounding_box

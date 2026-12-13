@@ -10,3 +10,7 @@ __pycache__
 *.FCBak
 .coverage
 coverage.xml
+
+# Fuzzing (see fuzz/README.md)
+fuzz/work/
+fuzz/artifacts/
