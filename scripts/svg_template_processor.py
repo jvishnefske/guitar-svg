@@ -314,6 +314,7 @@ def create_template_svg(
     paths_to_include: list[PathInfo],
     reference_paths: list[PathInfo],
     output_path: Path,
+    base_dir: Optional[Path] = None,
 ) -> None:
     """
     Create a new SVG template with specified paths.
@@ -323,6 +324,8 @@ def create_template_svg(
         paths_to_include: Paths to include as cut lines (red)
         reference_paths: Paths to include as reference (blue)
         output_path: Where to save the new SVG
+        base_dir: Allowed base directory that output_path must reside in
+            (defaults to the current working directory)
     """
     # Get original SVG attributes
     width = original_root.get("width", "2448")
@@ -366,16 +369,44 @@ def create_template_svg(
         if transform:
             new_elem.set("transform", transform)
 
+    # Confine output path to the allowed base directory
+    allowed_dir = (base_dir if base_dir is not None else Path.cwd()).resolve()
+    resolved_output = output_path.resolve()
+    if not resolved_output.is_relative_to(allowed_dir):
+        raise ValueError(
+            f"Output path {output_path} resolves outside allowed directory {allowed_dir}"
+        )
+    if resolved_output == allowed_dir:
+        raise ValueError(
+            f"Output path {output_path} must refer to a file inside {allowed_dir}"
+        )
+
     # Write output
     tree = ET.ElementTree(new_root)
     ET.indent(tree, space="  ")
 
-    with open(output_path, "wb") as f:
+    with open(resolved_output, "wb") as f:
         tree.write(f, encoding="UTF-8", xml_declaration=True)
 
-    print(f"Created: {output_path}")
+    print(f"Created: {resolved_output}")
     print(f"  Cut paths (red): {len(paths_to_include)}")
     print(f"  Reference paths (blue): {len(reference_paths)}")
+
+
+def validate_output_prefix(output_prefix: str) -> str:
+    """Validate that output_prefix is a safe single-component filename prefix."""
+    if (
+        not output_prefix
+        or "\x00" in output_prefix
+        or "/" in output_prefix
+        or "\\" in output_prefix
+        or output_prefix in {".", ".."}
+        or Path(output_prefix).name != output_prefix
+    ):
+        raise ValueError(
+            f"Invalid output prefix (must be a plain filename prefix): {output_prefix!r}"
+        )
+    return output_prefix
 
 
 def process_strat_svg(input_path: Path, output_prefix: str) -> None:
@@ -386,6 +417,7 @@ def process_strat_svg(input_path: Path, output_prefix: str) -> None:
         input_path: Path to source SVG
         output_prefix: Prefix for output files
     """
+    safe_prefix = validate_output_prefix(output_prefix)
     print(f"Processing: {input_path}")
 
     # Parse SVG
@@ -469,7 +501,7 @@ def process_strat_svg(input_path: Path, output_prefix: str) -> None:
     print(f"Back cuts: {len(back_cuts)}, reference: {len(back_reference)}")
 
     # Create output directory
-    output_dir = Path("templates")
+    output_dir = Path("templates").resolve()
     output_dir.mkdir(exist_ok=True)
 
     # Generate templates
@@ -477,7 +509,8 @@ def process_strat_svg(input_path: Path, output_prefix: str) -> None:
         root,
         front_cuts,
         front_reference,
-        output_dir / f"{output_prefix}-front.svg",
+        output_dir / f"{safe_prefix}-front.svg",
+        base_dir=output_dir,
     )
 
     # Combined template: all body paths (useful for overview)
@@ -485,14 +518,16 @@ def process_strat_svg(input_path: Path, output_prefix: str) -> None:
         root,
         all_body_paths,
         gray_paths,
-        output_dir / f"{output_prefix}-combined.svg",
+        output_dir / f"{safe_prefix}-combined.svg",
+        base_dir=output_dir,
     )
 
     create_template_svg(
         root,
         back_cuts,
         back_reference,
-        output_dir / f"{output_prefix}-back.svg",
+        output_dir / f"{safe_prefix}-back.svg",
+        base_dir=output_dir,
     )
 
 
@@ -510,7 +545,11 @@ def main() -> int:
         print(f"ERROR: Input file not found: {input_path}")
         return 1
 
-    process_strat_svg(input_path, output_prefix)
+    try:
+        process_strat_svg(input_path, output_prefix)
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        return 1
     return 0
 
 
