@@ -1,8 +1,10 @@
 """Regression tests for inputs found by the fuzz targets in fuzz/."""
 
 import math
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from svg_path_clustering.parsing import (
     extract_endpoints,
@@ -88,6 +90,28 @@ class TestTemplateProcessor(unittest.TestCase):
         self.assertEqual(classify(info("M 66 40 L 76 46"), body, body), "bridge")
         self.assertEqual(classify(info("M 20 70 L 21 80"), body, body), "control_cavity")
         self.assertIsNone(stp.find_body_outline([]))
+
+    def test_create_template_svg_confines_output_path(self):
+        root = ET.fromstring('<svg width="100" height="100" viewBox="0 0 100 100"/>')
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "templates"
+            base.mkdir()
+
+            safe_out = base / "strat-front.svg"
+            stp.create_template_svg(root, [], [], safe_out, base_dir=base)
+            self.assertTrue(safe_out.is_file())
+
+            with self.assertRaises(ValueError):
+                stp.create_template_svg(root, [], [], base / "../escape.svg", base_dir=base)
+
+            with self.assertRaises(ValueError):
+                stp.create_template_svg(root, [], [], base, base_dir=base)
+
+    def test_validate_output_prefix_rejects_traversal(self):
+        self.assertEqual(stp.validate_output_prefix("strat-62"), "strat-62")
+        for bad in ["", ".", "..", "../evil", "a/b", "a\\b", "/abs", "bad\x00name"]:
+            with self.assertRaises(ValueError):
+                stp.validate_output_prefix(bad)
 
 
 if __name__ == "__main__":
