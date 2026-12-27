@@ -20,4 +20,8 @@ testpaths = ["scripts/tests"]
 pythonpath = ["scripts"]
 
 [tool.coverage.run]
-source = ["scripts/svg_path_clustering"]
+# All product code under scripts/; the FreeCAD macros in 3d/ need FreeCAD to run.
+source = ["scripts"]
+omit = ["scripts/tests/*"]
+# Repo-relative paths in coverage.xml, so SonarCloud can match them to files.
+relative_files = true
